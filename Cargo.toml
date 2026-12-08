@@ -1,0 +1,17 @@
+[package]
+name = "mflashkv"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Portable core for MFlashKV: 4 KiB NVMe block I/O for accelerator KV caches"
+repository = "https://github.com/MiniMax-AI/MFlashKV"
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+# Reserved for the hardware backends. Binding the C++ library needs an
+# extern "C" shim and the DOCA/CANN SDKs, so nothing here is enabled by
+# default and the crate stays dependency-free.
+cuda = []
+ascend = []
