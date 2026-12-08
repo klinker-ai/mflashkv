@@ -1,21 +1,21 @@
 //! The backend seam: what a real MFlashKV link implements, plus a local file
 //! backend so the rest of the crate runs without the hardware.
 
-use crate::sys::{BLOCK_BYTES, IoStatus, Operation};
+use crate::sys::{BLOCK_BYTES, IoStatus, Operation, Page};
 use std::fs::OpenOptions;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
 
 /// One 4 KiB request and its caller-owned payload (the Rust stand-in for the
 /// device `address` in [`crate::IoRequest`]).
 pub struct BlockReq<'a> {
     pub request: crate::IoRequest,
-    pub data: &'a mut [u8; BLOCK_BYTES],
+    pub data: &'a mut Page,
 }
 
 impl<'a> BlockReq<'a> {
-    pub fn new(block_id: u64, data: &'a mut [u8; BLOCK_BYTES]) -> Self {
-        let address = data.as_mut_ptr() as u64;
+    pub fn new(block_id: u64, data: &'a mut Page) -> Self {
+        let address = data.0.as_mut_ptr() as u64;
         Self {
             request: crate::IoRequest {
                 block_id,
@@ -40,12 +40,26 @@ pub struct FileBackend {
 }
 
 impl FileBackend {
+    /// Buffered I/O.
     pub fn create(path: &Path) -> std::io::Result<Self> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(true)
+            .open(path)?;
+        Ok(Self { file })
+    }
+
+    /// Direct I/O (`O_DIRECT`): 4 KiB-aligned pages straight to the device, the
+    /// same constraints an MFlashKV link has.
+    pub fn create_direct(path: &Path) -> std::io::Result<Self> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .custom_flags(libc::O_DIRECT)
             .open(path)?;
         Ok(Self { file })
     }
@@ -58,8 +72,8 @@ impl BlockBackend for FileBackend {
             .map(|req| {
                 let off = req.request.block_id * BLOCK_BYTES as u64;
                 let res = match op {
-                    Operation::Read => self.file.read_exact_at(req.data, off),
-                    Operation::Write => self.file.write_all_at(req.data, off),
+                    Operation::Read => self.file.read_exact_at(&mut req.data.0, off),
+                    Operation::Write => self.file.write_all_at(&req.data.0, off),
                 };
                 IoStatus {
                     code: match res {

@@ -9,7 +9,12 @@ repository = "https://github.com/MiniMax-AI/MFlashKV"
 [lib]
 path = "src/lib.rs"
 
+[dependencies]
+libc = "0.2"
+io-uring = { version = "0.7", optional = true }
+
 [features]
+uring = ["dep:io-uring"]
 # Reserved for the hardware backends. Binding the C++ library needs an
 # extern "C" shim and the DOCA/CANN SDKs, so nothing here is enabled by
 # default and the crate stays dependency-free.

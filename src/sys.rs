@@ -7,6 +7,35 @@
 /// One NVMe block, in bytes (`mflashkv::kBlockBytes`).
 pub const BLOCK_BYTES: usize = 4096;
 
+/// A 4 KiB page, aligned to its own size as both O_DIRECT and device DMA require.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(C, align(4096))]
+pub struct Page(pub [u8; BLOCK_BYTES]);
+
+impl Default for Page {
+    fn default() -> Self {
+        Self([0u8; BLOCK_BYTES])
+    }
+}
+
+impl std::fmt::Debug for Page {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Page({} bytes)", BLOCK_BYTES)
+    }
+}
+
+impl AsRef<[u8]> for Page {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl AsMut<[u8]> for Page {
+    fn as_mut(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
+
 /// `mflashkv::Operation`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]

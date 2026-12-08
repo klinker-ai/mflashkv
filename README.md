@@ -20,13 +20,21 @@ The part that is portable and testable without that hardware:
 
 | module | contents |
 |---|---|
-| `sys` | ABI mirror of `mflashkv/batch.hpp` with compile-time size/alignment assertions (24-byte `IoRequest`, 64-byte aligned `IoStatus`) |
-| `backend` | the `BlockBackend` seam a real link implements, plus a positioned-I/O `FileBackend` |
+| `sys` | ABI mirror of `mflashkv/batch.hpp` with compile-time size/alignment assertions (24-byte `IoRequest`, 64-byte aligned `IoStatus`) and 4 KiB-aligned `Page`s |
+| `backend` | the `BlockBackend` seam a real link implements, plus a positioned-I/O `FileBackend` (buffered or `O_DIRECT`) |
 | `cache` | an LRU `BlockCache` that pages KV blocks between a bounded resident set and the backend, with batch prefetch |
+| `uring` (feature `uring`) | `UringBackend`: `io_uring` reads/writes, the pure-Rust mapping of MFlashKV's submit/finish model |
 
 ```
-cargo test
+cargo test --features uring
 ```
+
+The crate is pure Rust: the only dependencies are `libc` (the `O_DIRECT`
+constant) and optionally `io-uring`. There is no C or C++ shim.
+
+For the Tenstorrent board in this lab, see [`docs/TT.md`](docs/TT.md): the cache
+technique applies, but the data path is host-staged (NVMe -> pinned host page ->
+PCIe DMA -> GDDR) because Blackhole cannot drive an NVMe queue pair itself.
 
 ## What is not here yet
 

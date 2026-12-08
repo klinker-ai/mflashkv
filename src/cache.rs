@@ -3,10 +3,8 @@
 //! hold KV blocks in while MFlashKV pages the rest to/from NVMe.
 
 use crate::backend::{BlockBackend, BlockReq};
-use crate::sys::{BLOCK_BYTES, Operation};
+use crate::sys::{Operation, Page};
 use std::collections::HashMap;
-
-pub type Page = [u8; BLOCK_BYTES];
 
 struct Entry {
     page: Page,
@@ -86,7 +84,7 @@ impl<B: BlockBackend> BlockCache<B> {
         if missing.is_empty() {
             return Ok(0);
         }
-        let mut pages: Vec<Page> = vec![[0u8; BLOCK_BYTES]; missing.len()];
+        let mut pages: Vec<Page> = vec![Page::default(); missing.len()];
         let mut reqs: Vec<BlockReq<'_>> = missing
             .iter()
             .zip(pages.iter_mut())
@@ -142,8 +140,8 @@ mod tests {
     use crate::FileBackend;
 
     fn page_of(block: u64) -> Page {
-        let mut p = [0u8; BLOCK_BYTES];
-        for (i, c) in p.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let mut p = Page::default();
+        for (i, c) in p.0.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let v = block as f32 + i as f32 * 0.5;
             c.copy_from_slice(&v.to_le_bytes());
         }

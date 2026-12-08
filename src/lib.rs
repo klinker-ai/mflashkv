@@ -25,9 +25,13 @@
 pub mod backend;
 pub mod cache;
 pub mod sys;
+#[cfg(feature = "uring")]
+pub mod uring;
 
 pub use backend::{BlockBackend, BlockReq, FileBackend};
 pub use cache::BlockCache;
 pub use sys::{
     BLOCK_BYTES, IoBatch, IoCode, IoLinkDevice, IoRequest, IoStatus, Operation, RequestView,
 };
+#[cfg(feature = "uring")]
+pub use uring::UringBackend;
