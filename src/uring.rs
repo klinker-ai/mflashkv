@@ -67,6 +67,7 @@ impl BlockBackend for UringBackend {
             return status;
         }
         let fd = types::Fd(self.file.as_raw_fd());
+        let mut done = 0usize;
         let mut pushed = 0usize;
         while pushed < n {
             let mut queued = 0usize;
@@ -74,6 +75,11 @@ impl BlockBackend for UringBackend {
                 let mut sq = self.ring.submission();
                 for (i, req) in batch.iter_mut().enumerate().skip(pushed) {
                     let offset = req.request.block_id * BLOCK_BYTES as u64;
+                    debug_assert_eq!(
+                        req.request.address,
+                        req.data.0.as_ptr() as u64,
+                        "IoRequest.address must track its Page"
+                    );
                     let entry = match op {
                         Operation::Read => {
                             opcode::Read::new(fd, req.data.0.as_mut_ptr(), BLOCK_BYTES as u32)
@@ -101,39 +107,34 @@ impl BlockBackend for UringBackend {
             if queued == 0 {
                 // The queue was full: retire one completion and retry.
                 self.ring.submit_and_wait(1).expect("io_uring wait");
-                for cqe in self.ring.completion() {
-                    let res = cqe.result();
-                    status[cqe.user_data() as usize] = IoStatus {
-                        code: if res >= 0 {
-                            IoCode::Success as u32
-                        } else {
-                            IoCode::TransportError as u32
-                        },
-                        ..IoStatus::default()
-                    };
-                }
+                self.drain(&mut status, &mut done);
             }
         }
-        let mut done = status
-            .iter()
-            .filter(|s| s.code != IoCode::Pending as u32)
-            .count();
         while done < n {
             self.ring.submit_and_wait(1).expect("io_uring wait");
-            for cqe in self.ring.completion() {
-                let res = cqe.result();
-                status[cqe.user_data() as usize] = IoStatus {
-                    code: if res >= 0 {
-                        IoCode::Success as u32
-                    } else {
-                        IoCode::TransportError as u32
-                    },
-                    ..IoStatus::default()
-                };
-                done += 1;
-            }
+            self.drain(&mut status, &mut done);
         }
         status
+    }
+}
+
+impl UringBackend {
+    /// Drain ready completions into `status` (indexed by `user_data`), counting
+    /// them in `done`: the one place a CQE becomes an [`IoStatus`], whether the
+    /// completion was awaited to make SQ room or to finish the batch.
+    fn drain(&mut self, status: &mut [IoStatus], done: &mut usize) {
+        for cqe in self.ring.completion() {
+            let res = cqe.result();
+            status[cqe.user_data() as usize] = IoStatus {
+                code: if res >= 0 {
+                    IoCode::Success as u32
+                } else {
+                    IoCode::TransportError as u32
+                },
+                ..IoStatus::default()
+            };
+            *done += 1;
+        }
     }
 }
 
@@ -158,6 +159,41 @@ mod tests {
             Ok(be) => be,
             Err(e) => {
                 eprintln!("skipping io_uring test ({tag}): {e}");
+                return;
+            }
+        };
+        let mut pages: Vec<Page> = (0..8).map(page_of).collect();
+        let mut reqs: Vec<BlockReq<'_>> = pages
+            .iter_mut()
+            .enumerate()
+            .map(|(i, p)| BlockReq::new(i as u64, p))
+            .collect();
+        let st = be.submit(Operation::Write, &mut reqs);
+        assert!(st.iter().all(|s| s.is_success()), "write: {st:?}");
+        let mut back = vec![Page::default(); 8];
+        let mut reqs: Vec<BlockReq<'_>> = back
+            .iter_mut()
+            .enumerate()
+            .map(|(i, p)| BlockReq::new(i as u64, p))
+            .collect();
+        let st = be.submit(Operation::Read, &mut reqs);
+        assert!(st.iter().all(|s| s.is_success()), "read: {st:?}");
+        for (i, p) in back.iter().enumerate() {
+            assert_eq!(*p, page_of(i as u64), "block {i}");
+        }
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn uring_shallow_ring_forces_the_full_queue_path() {
+        // A depth-1 ring with 8 requests cannot hold the batch: submit must
+        // retire completions to make SQ room and still complete every request.
+        let path =
+            std::env::temp_dir().join(format!("mflashkv-uring-shallow-{}.bin", std::process::id()));
+        let mut be = match UringBackend::create(&path, 1) {
+            Ok(be) => be,
+            Err(e) => {
+                eprintln!("skipping io_uring shallow-ring test: {e}");
                 return;
             }
         };

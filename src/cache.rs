@@ -20,6 +20,7 @@ pub struct BlockCache<B: BlockBackend> {
     clock: u64,
     pub hits: u64,
     pub misses: u64,
+    pub evictions: u64,
 }
 
 impl<B: BlockBackend> BlockCache<B> {
@@ -32,6 +33,7 @@ impl<B: BlockBackend> BlockCache<B> {
             clock: 0,
             hits: 0,
             misses: 0,
+            evictions: 0,
         }
     }
 
@@ -48,7 +50,12 @@ impl<B: BlockBackend> BlockCache<B> {
         self.clock
     }
 
-    fn evict_if_needed(&mut self) {
+    /// Evict least-recently-used entries until at most `capacity` remain,
+    /// returning the evicted ids. A just-inserted entry has the largest
+    /// `last_used`, so with `capacity >= 1` (asserted in `new`) it always
+    /// survives its own insertion — `get`'s "just fetched" relies on this.
+    fn evict_if_needed(&mut self) -> Vec<u64> {
+        let mut evicted = Vec::new();
         while self.resident.len() > self.capacity {
             let victim = self
                 .resident
@@ -57,7 +64,9 @@ impl<B: BlockBackend> BlockCache<B> {
                 .map(|(&id, _)| id)
                 .expect("non-empty");
             self.resident.remove(&victim);
+            evicted.push(victim);
         }
+        evicted
     }
 
     fn insert(&mut self, block: u64, page: Page) {
@@ -69,7 +78,7 @@ impl<B: BlockBackend> BlockCache<B> {
                 last_used: now,
             },
         );
-        self.evict_if_needed();
+        self.evictions += self.evict_if_needed().len() as u64;
     }
 
     /// Fetch `blocks` that are not resident in one backend batch.
@@ -163,6 +172,27 @@ mod tests {
             assert_eq!(*cache.get(b).unwrap(), page_of(b), "block {b}");
         }
         assert!(cache.hits > 0 && cache.misses > 0);
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn prefetch_more_than_capacity_never_panics_and_evicts() {
+        let path = std::env::temp_dir().join(format!("mflashkv-cap1-{}.bin", std::process::id()));
+        let be = FileBackend::create(&path).unwrap();
+        let mut cache = BlockCache::new(be, 1);
+        for b in 0..4u64 {
+            cache.put(b, page_of(b)).unwrap();
+        }
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.evictions, 3);
+        // Asking for more blocks than fit reads them all but keeps only one;
+        // each get() then misses again and re-reads — never a "just fetched" panic.
+        // 3 is still resident, so only 0, 1, 2 are fetched.
+        let fetched = cache.prefetch(&[0, 1, 2, 3]).unwrap();
+        assert_eq!(fetched, 3);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(*cache.get(0).unwrap(), page_of(0));
+        assert_eq!(*cache.get(1).unwrap(), page_of(1));
         std::fs::remove_file(path).ok();
     }
 

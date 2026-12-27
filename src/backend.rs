@@ -7,7 +7,9 @@ use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
 
 /// One 4 KiB request and its caller-owned payload (the Rust stand-in for the
-/// device `address` in [`crate::IoRequest`]).
+/// device `address` in [`crate::IoRequest`]). `request.address` must equal
+/// `data`'s pointer for the life of the borrow — the borrow itself makes the
+/// page immovable, and the backends debug-assert it at submit.
 pub struct BlockReq<'a> {
     pub request: crate::IoRequest,
     pub data: &'a mut Page,
@@ -70,6 +72,11 @@ impl BlockBackend for FileBackend {
         batch
             .iter_mut()
             .map(|req| {
+                debug_assert_eq!(
+                    req.request.address,
+                    req.data.0.as_ptr() as u64,
+                    "IoRequest.address must track its Page"
+                );
                 let off = req.request.block_id * BLOCK_BYTES as u64;
                 let res = match op {
                     Operation::Read => self.file.read_exact_at(&mut req.data.0, off),
