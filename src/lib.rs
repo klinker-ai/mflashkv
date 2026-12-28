@@ -28,7 +28,7 @@ pub mod sys;
 #[cfg(feature = "uring")]
 pub mod uring;
 
-pub use backend::{BlockBackend, BlockReq, FileBackend};
+pub use backend::{BlockBackend, BlockReq, FileBackend, ShardBackend};
 pub use cache::BlockCache;
 pub use sys::{
     BLOCK_BYTES, IoBatch, IoCode, IoLinkDevice, IoRequest, IoStatus, Operation, RequestView,
